@@ -1844,6 +1844,7 @@
 // export default EcommerceERP;
 
 // EcommerceERP.jsx  (connected to the real backend, no mock data)
+
 import React, { useState, useEffect } from 'react';
 import {
   Users, Package, DollarSign, TrendingUp, AlertTriangle, Download, Settings,
@@ -2636,12 +2637,24 @@ const InventoryManagementComponent = ({ data, currentUser, setData }) => {
 /* ===========================
    7. Shop (server-side cart + real checkout)
    =========================== */
+
+   const ADDRESS_FIELDS = [
+  { key: 'street',  label: 'Street address', placeholder: 'House no., building, street', span: true },
+  { key: 'city',    label: 'City',           placeholder: 'e.g. Mumbai' },
+  { key: 'state',   label: 'State',          placeholder: 'e.g. Maharashtra' },
+  { key: 'zipCode', label: 'ZIP code',       placeholder: 'e.g. 400001' },
+  { key: 'country', label: 'Country',        placeholder: 'e.g. India' }
+];
+const EMPTY_ADDRESS = { street: '', city: '', state: '', zipCode: '', country: '' };
+
 const ShopComponent = ({ data, setData }) => {
   const [cart, setCart] = useState({ items: [] });
-  const [address, setAddress] = useState('');
+  const [address, setAddress] = useState(EMPTY_ADDRESS);
+  const [notes, setNotes] = useState('');
+  const [errors, setErrors] = useState({});
+  const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // pull fresh products + orders (stock changes on the server at checkout)
   const refresh = async () => {
     const [p, o] = await Promise.all([api('/products?limit=100'), api('/orders?limit=100')]);
     setData(prev => ({ ...prev, products: p.products.map(normProduct), orders: o.orders.map(normOrder) }));
@@ -2665,20 +2678,43 @@ const ShopComponent = ({ data, setData }) => {
     } catch (e) { alert(e.message); }
   };
 
-  const checkout = async () => {
-    if (!address.trim()) { alert('Shipping address is required'); return; }
+  const handleAddressChange = (key, value) => {
+    setAddress(prev => ({ ...prev, [key]: value }));
+    if (errors[key]) setErrors(prev => ({ ...prev, [key]: '' }));
+  };
+
+  const validateAddress = () => {
+    const e = {};
+    ADDRESS_FIELDS.forEach(f => {
+      if (!address[f.key].trim()) e[f.key] = `${f.label} is required`;
+    });
+    setErrors(e);
+    return Object.keys(e).length === 0;
+  };
+
+  const placeOrder = async (ev) => {
+    ev.preventDefault();
+    if (!validateAddress()) return;
     setBusy(true);
     try {
-      await api('/orders', { method: 'POST', body: { shippingAddress: address } });
+      const shippingAddress = {};
+      ADDRESS_FIELDS.forEach(f => { shippingAddress[f.key] = address[f.key].trim(); });
+      await api('/orders', {
+        method: 'POST',
+        body: { shippingAddress, notes: notes.trim() || undefined }
+      });
       setCart({ items: [] });
-      setAddress('');
+      setAddress(EMPTY_ADDRESS);
+      setNotes('');
+      setErrors({});
+      setShowForm(false);
       await refresh();
       alert('Order placed!');
     } catch (e) { alert(e.message); }
     finally { setBusy(false); }
   };
 
-  const items = (cart.items || []).filter(it => it.productId); // skip lines whose product was deleted
+  const items = (cart.items || []).filter(it => it.productId);
   const total = items.reduce((s, it) => s + it.price * it.quantity, 0);
 
   return (
@@ -2700,6 +2736,7 @@ const ShopComponent = ({ data, setData }) => {
         {data.products.length === 0 && <p className="text-sm text-gray-500">No products available yet.</p>}
       </div>
 
+      {/* Cart */}
       <div className="mt-6 bg-white p-4 rounded shadow">
         <h3 className="font-semibold">Your Cart</h3>
         {items.length > 0 ? (
@@ -2714,17 +2751,67 @@ const ShopComponent = ({ data, setData }) => {
               ))}
             </ul>
             <div className="mt-3 font-bold">Total: ${total}</div>
-            <input className="w-full mt-3 px-3 py-2 border rounded" placeholder="Shipping address"
-              value={address} onChange={(e) => setAddress(e.target.value)} />
-            <button onClick={checkout} disabled={busy}
-              className="mt-3 px-4 py-2 rounded bg-green-600 text-white disabled:opacity-50">
-              {busy ? 'Placing order...' : 'Checkout'}
-            </button>
+
+            {!showForm && (
+              <button onClick={() => setShowForm(true)}
+                className="mt-3 px-4 py-2 rounded bg-green-600 text-white hover:bg-green-700">
+                Proceed to checkout
+              </button>
+            )}
           </>
         ) : (
           <p className="text-sm text-gray-500 mt-2">Cart is empty</p>
         )}
       </div>
+
+      {/* Shipping form */}
+      {items.length > 0 && showForm && (
+        <form onSubmit={placeOrder} noValidate className="mt-6 bg-white p-6 rounded shadow">
+          <h3 className="text-lg font-semibold mb-4">Shipping details</h3>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {ADDRESS_FIELDS.map(f => (
+              <div key={f.key} className={f.span ? 'md:col-span-2' : ''}>
+                <label htmlFor={`ship-${f.key}`} className="block text-sm font-medium text-gray-700 mb-1">
+                  {f.label} <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id={`ship-${f.key}`}
+                  type="text"
+                  placeholder={f.placeholder}
+                  value={address[f.key]}
+                  onChange={(e) => handleAddressChange(f.key, e.target.value)}
+                  className={`w-full px-3 py-2 border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 ${errors[f.key] ? 'border-red-400' : 'border-gray-300'}`}
+                />
+                {errors[f.key] && <p className="mt-1 text-sm text-red-600">{errors[f.key]}</p>}
+              </div>
+            ))}
+
+            <div className="md:col-span-2">
+              <label htmlFor="ship-notes" className="block text-sm font-medium text-gray-700 mb-1">
+                Order notes <span className="text-gray-400">(optional)</span>
+              </label>
+              <textarea
+                id="ship-notes" rows="2" placeholder="Delivery instructions, landmark, etc."
+                value={notes} onChange={(e) => setNotes(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-between items-center mt-6">
+            <span className="font-bold">Total: ${total}</span>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setShowForm(false)}
+                className="px-4 py-2 rounded bg-gray-200">Back</button>
+              <button type="submit" disabled={busy}
+                className="px-4 py-2 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">
+                {busy ? 'Placing order...' : 'Place order'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
     </div>
   );
 };
